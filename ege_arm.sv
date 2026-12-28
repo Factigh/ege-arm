@@ -1,6 +1,6 @@
 // ==============================================================================
-// EGE-ARM 32-BIT MICROPROCESSOR — ModelSim/EDA Playground Uyumlu
-// Simulator: ModelSim (vlog/vsim)  |  Top module: testbench
+// EGE-ARM 32-BIT SINGLE-CYCLE MICROPROCESSOR
+// Simulators: ModelSim, EDA Playground  |  Top module: testbench
 // ==============================================================================
 `timescale 1ns/1ps
 
@@ -58,9 +58,10 @@ module register_file (
         end
     end
 
-    // Write-first forwarding
-    assign rd1 = (we3 && (a1 == a3)) ? wd3 : rf[a1];
-    assign rd2 = (we3 && (a2 == a3)) ? wd3 : rf[a2];
+    // Reads return the stored value; writes take effect on the clock edge.
+    // Forwarding wd3 here would create a combinational loop when Rd == Ra or Rb.
+    assign rd1 = rf[a1];
+    assign rd2 = rf[a2];
 endmodule
 
 // ----------------------------------------------------
@@ -79,15 +80,15 @@ endmodule
 
 // ----------------------------------------------------
 // 5. INSTRUCTION MEMORY
-// Encoding doğrulaması:
-//   STR Rb,[Ra]:  opcode=010010 | Rd=0000 | Ra=adres_reg | Rb=data_reg | ...
-//   rom[13]: STR R1,[R2] → Ra=R2(adres), Rb=R1(data)
+// Memory instruction encoding:
+//   STR Rb,[Ra]:  opcode=010010 | Ra=address register | Rb=data register
+//     rom[13]: STR R1,[R2]
 //     [31:26]=010010 [25:22]=0000 [21:18]=0010(R2) [17:14]=0001(R1) [13:0]=0
-//     = 0100 1000 0000 1000 0100 0000 0000 0000 = 0x48084000  ✓ (mevcut doğru)
-//   LDR Rd,[Ra]:  opcode=010001 | Rd=dest_reg | Ra=adres_reg
-//     rom[14]: LDR R10,[R2] → Rd=R10(1010), Ra=R2(0010)
-//     [31:26]=010001 [25:22]=1010 [21:18]=0010 [17:14]=0000 [13:0]=0
-//     = 0100 0110 1000 1000 0000 0000 0000 0000 = 0x46880000  ✓ (mevcut doğru)
+//     = 0100 1000 0000 1000 0100 0000 0000 0000 = 0x48084000
+//   LDR Rd,[Ra]:  opcode=010001 | Rd=destination register | Ra=address register
+//     rom[14]: LDR R10,[R2]
+//     [31:26]=010001 [25:22]=1010(R10) [21:18]=0010(R2) [17:14]=0000 [13:0]=0
+//     = 0100 0110 1000 1000 0000 0000 0000 0000 = 0x46880000
 // ----------------------------------------------------
 module instruction_memory (
     input  logic [31:0] a,
@@ -113,17 +114,19 @@ module instruction_memory (
         rom[10] = 32'h26C50000; // LSR R11, R1, R4  -> 3
         rom[11] = 32'h2B210000; // ASR R12, R8, R4  -> -1
         rom[12] = 32'h2FD50000; // ROR R15, R5, R4  -> 2
-        // BELLEK (encoding dogrulamasi yukarida)
+        // MEMORY (encoding explained above)
         rom[13] = 32'h48084000; // STR R1, [R2]     -> RAM[10]=12
         rom[14] = 32'h46880000; // LDR R10, [R2]    -> R10=12
-        // DALLANMA
-        rom[15] = 32'h80000001; // B  +1            -> rom[16] atlanir
-        rom[16] = 32'h1EC02063; // MOV R11, #99     (ATLANIR)
-        rom[17] = 32'h88000001; // BL +1            -> R14=18, rom[18] atlanir
-        rom[18] = 32'h1F002063; // MOV R12, #99     (ATLANIR)
+        // BRANCH
+        rom[15] = 32'h80000001; // B  +1            -> skips rom[16]
+        rom[16] = 32'h1EC02063; // MOV R11, #99     (SKIPPED)
+        rom[17] = 32'h88000001; // BL +1            -> R14=18, skips rom[18]
+        rom[18] = 32'h1F002063; // MOV R12, #99     (SKIPPED)
         rom[19] = 32'h1F402001; // MOV R13, #1      -> 1
+        // SAME SOURCE AND DESTINATION REGISTER
+        rom[20] = 32'h03748000; // ADD R13, R13, R2 -> 11
         // HALT
-        rom[20] = 32'h83FFFFFF; // B -1             -> sonsuz dongu
+        rom[21] = 32'h83FFFFFF; // B -1             -> infinite loop
     end
 
     assign rd = rom[a[5:0]];
@@ -157,7 +160,6 @@ endmodule
 
 // ----------------------------------------------------
 // 7. ALU
-// DUZELTME: ROR'da 6'd32 -> 32 (tam 32-bit, genislik uyusmazligi giderildi)
 // ----------------------------------------------------
 module EgeARM_ALU (
     input  logic [31:0] a, b,
@@ -194,8 +196,7 @@ module EgeARM_ALU (
             4'b1000: result = a << shamt;
             4'b1001: result = a >> shamt;
             4'b1010: result = $signed(a) >>> shamt;
-            // DUZELTME: (6'd32 - shamt) -> (32 - {27'b0, shamt})
-            // 32-bit ifade, genislik uyusmazligi yok, shamt=0 koruması korundu
+            // ROR: shamt == 0 is handled separately to avoid a shift by 32
             4'b1011: result = (shamt == 5'b0) ? a :
                               (a >> shamt) | (a << (32 - {27'b0, shamt}));
             default: result = 32'bx;
@@ -206,7 +207,7 @@ module EgeARM_ALU (
 endmodule
 
 // ----------------------------------------------------
-// 8. KONTROL UNITESI
+// 8. CONTROL UNIT
 // ----------------------------------------------------
 module ege_control_unit (
     input  logic [5:0] opcode,
@@ -221,7 +222,7 @@ module ege_control_unit (
         case (opcode[5:4])
             2'b00: begin
                 RegWrite         = 1'b1;
-                ALUSrc           = imm_bit;
+                ALUSrc           = imm_bit;       // 1: imm13, 0: Rb
                 alu_control      = opcode[3:0];
             end
             2'b01: begin
@@ -239,7 +240,7 @@ module ege_control_unit (
 endmodule
 
 // ----------------------------------------------------
-// 9. ANA DATAPATH
+// 9. TOP-LEVEL DATAPATH
 // ----------------------------------------------------
 module ege_arm_datapath (
     input logic clk, rst

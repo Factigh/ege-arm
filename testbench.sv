@@ -1,11 +1,7 @@
 // ----------------------------------------------------
-// 10. TESTBENCH — Duzeltilmis versiyon
-// Degisiklikler:
-//   - task check() ile pass/fail ayirimi
-//   - R0 her cycle loglanıyor
-//   - Branch/BL testi beklenen degerle karsilastiriliyor
-//   - Halt instruksiyonu bekleniyor (kor 30-cycle degil)
-//   - Zaman birimi $realtime ile okunabilir
+// TESTBENCH
+// Runs the program in instruction memory until HALT (at most 60 cycles),
+// then compares register and RAM contents with the expected values.
 // ----------------------------------------------------
 module testbench;
     logic clk, rst;
@@ -14,19 +10,20 @@ module testbench;
     initial clk = 0;
     always #5 clk = ~clk;
 
-    // Pass/fail karsilastirma gorevi
+    // Compares a value with its expected result
     task automatic check(
         input string        name,
         input logic signed [31:0] actual,
         input logic signed [31:0] expected
     );
         if (actual === expected)
-            $display("  %-8s = %4d  GECTI", name, actual);
+            $display("  %-8s = %4d  PASS", name, actual);
         else
-            $display("  %-8s = %4d  KALDI  (beklenen %0d)", name, actual, expected);
+            $display("  %-8s = %4d  FAIL  (expected %0d)", name, actual, expected);
     endtask
 
     initial begin
+        $timeformat(-9, 0, " ns", 0);
         $dumpfile("dump.vcd");
         $dumpvars(0, testbench);
 
@@ -34,7 +31,7 @@ module testbench;
         @(posedge clk); #1;
         rst = 0;
 
-        // Halt instruksiyonu (0x83FFFFFF) gelene kadar bekle, max 60 cycle
+        // Wait for the HALT instruction (0x83FFFFFF), at most 60 cycles
         begin : wait_halt
             integer timeout;
             for (timeout = 0; timeout < 60; timeout = timeout + 1) begin
@@ -42,10 +39,10 @@ module testbench;
                 if (dut.instr === 32'h83FFFFFF) disable wait_halt;
             end
         end
-        repeat(2) @(posedge clk); // pipeline bosalt
+        repeat(2) @(posedge clk);
 
-        $display("\n=== SIMULASYON TAMAMLANDI ===");
-        $display("Register kontrolleri:");
+        $display("\n=== SIMULATION FINISHED ===");
+        $display("Register checks:");
         check("R0",      $signed(dut.rf_inst.rf[0]),   48);
         check("R1",      $signed(dut.rf_inst.rf[1]),   12);
         check("R2",      $signed(dut.rf_inst.rf[2]),   10);
@@ -59,26 +56,26 @@ module testbench;
         check("R10",     $signed(dut.rf_inst.rf[10]),  12);
         check("R11",     $signed(dut.rf_inst.rf[11]),   3);
         check("R12",     $signed(dut.rf_inst.rf[12]),  -1);
-        check("R13",     $signed(dut.rf_inst.rf[13]),   1);
+        check("R13",     $signed(dut.rf_inst.rf[13]),  11);
         check("R14",     $signed(dut.rf_inst.rf[14]),  18);
         check("R15",     $signed(dut.rf_inst.rf[15]),   2);
         check("RAM[10]", $signed(dut.dmem.ram[10]),    12);
 
-        // Branch/BL testleri — dogru degerle karsilastir
-        $display("  Branch   R11=%0d, beklenen 3:  %s",
+        // Branch/BL checks: skipped MOVs must not have written 99
+        $display("  Branch   R11=%0d, expected 3:  %s",
             $signed(dut.rf_inst.rf[11]),
-            dut.rf_inst.rf[11] === 32'd3   ? "GECTI" : "KALDI");
-        $display("  BL       R12=%0d, beklenen -1: %s",
+            dut.rf_inst.rf[11] === 32'd3   ? "PASS" : "FAIL");
+        $display("  BL       R12=%0d, expected -1: %s",
             $signed(dut.rf_inst.rf[12]),
-            dut.rf_inst.rf[12] === 32'hFFFFFFFF ? "GECTI" : "KALDI");
+            dut.rf_inst.rf[12] === 32'hFFFFFFFF ? "PASS" : "FAIL");
 
         $finish;
     end
 
-    // Her cycle: PC + instr + R0 R1 R2 R3 logla
+    // Log PC, instruction and R0-R3 every cycle
     always @(posedge clk) begin
         if (!rst)
-            $display("t=%0t ns | PC=%2d | INSTR=%h | R0=%0d R1=%0d R2=%0d R3=%0d",
+            $display("t=%0t | PC=%2d | INSTR=%h | R0=%0d R1=%0d R2=%0d R3=%0d",
                      $realtime,
                      dut.pc_out, dut.instr,
                      $signed(dut.rf_inst.rf[0]),
