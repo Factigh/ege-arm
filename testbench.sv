@@ -17,9 +17,9 @@ module testbench;
         input logic signed [31:0] expected
     );
         if (actual === expected)
-            $display("  %-8s = %4d  PASS", name, actual);
+            $display("  %-8s = %6d  PASS", name, actual);
         else
-            $display("  %-8s = %4d  FAIL  (expected %0d)", name, actual, expected);
+            $display("  %-8s = %6d  FAIL  (expected %0d)", name, actual, expected);
     endtask
 
     initial begin
@@ -59,7 +59,11 @@ module testbench;
         check("R13",     $signed(dut.rf_inst.rf[13]),  11);
         check("R14",     $signed(dut.rf_inst.rf[14]),  18);
         check("R15",     $signed(dut.rf_inst.rf[15]),   2);
+        check("RAM[9]",  $signed(dut.dmem.ram[9]),  -50000);
         check("RAM[10]", $signed(dut.dmem.ram[10]),    12);
+        check("RAM[11]", $signed(dut.dmem.ram[11]),    11);
+        check("RAM[12]", $signed(dut.dmem.ram[12]),    44);
+        check("RAM[13]", $signed(dut.dmem.ram[13]), 50000);
 
         // Branch/BL checks: skipped MOVs must not have written 99
         $display("  Branch   R11=%0d, expected 3:  %s",
